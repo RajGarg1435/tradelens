@@ -35,14 +35,19 @@ class YFinanceProvider(DataProvider):
         skipped = 0
         for timestamp, row in frame.iterrows():
             try:
+                volume = int(row["Volume"])
+                if volume == 0:
+                    # Zero volume means no real trading data for that day.
+                    skipped += 1
+                    continue
                 candles.append(
                     Candle(
                         day=timestamp.date(),
-                        open=row["Open"],
-                        high=row["High"],
-                        low=row["Low"],
-                        close=row["Close"],
-                        volume=int(row["Volume"]),
+                        open=round(float(row["Open"]), 2),
+                        high=round(float(row["High"]), 2),
+                        low=round(float(row["Low"]), 2),
+                        close=round(float(row["Close"]), 2),
+                        volume=volume,
                     )
                 )
             except (ValidationError, ValueError):
