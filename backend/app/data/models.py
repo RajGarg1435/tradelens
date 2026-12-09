@@ -1,5 +1,6 @@
 """Data models shared by every market data provider."""
 
+import math
 from datetime import date
 
 from pydantic import BaseModel, model_validator
@@ -18,7 +19,10 @@ class Candle(BaseModel):
     @model_validator(mode="after")
     def check_price_consistency(self) -> "Candle":
         """Reject candles whose prices cannot exist in a real market."""
-        if min(self.open, self.high, self.low, self.close) <= 0:
+        prices = (self.open, self.high, self.low, self.close)
+        if not all(math.isfinite(price) for price in prices):
+            raise ValueError("Prices must be finite numbers.")
+        if min(prices) <= 0:
             raise ValueError("Prices must be positive.")
         if self.high < max(self.open, self.close, self.low):
             raise ValueError("High must be the highest price of the day.")

@@ -45,3 +45,7 @@ def test_non_positive_price_is_rejected():
 def test_negative_volume_is_rejected():
     with pytest.raises(ValidationError):
         make_candle(volume=-1)
+
+def test_nan_price_is_rejected():
+    with pytest.raises(ValidationError):
+        make_candle(high=float("nan"))
