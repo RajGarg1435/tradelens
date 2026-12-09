@@ -1,12 +1,18 @@
 """TradeLens backend entry point."""
 
+from pathlib import Path
+
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel
 
+from app.data.cache import CandleCache
 from app.data.manager import DataManager
 from app.data.models import Candle
 from app.data.provider import DataProviderError
+from app.data.service import CandleService
 from app.data.yfinance_provider import YFinanceProvider
+
+DATABASE_PATH = Path(__file__).resolve().parent.parent / "data" / "tradelens.db"
 
 app = FastAPI(
     title="TradeLens API",
@@ -14,7 +20,10 @@ app = FastAPI(
     version="0.1.0",
 )
 
-data_manager = DataManager([YFinanceProvider()])
+candle_service = CandleService(
+    manager=DataManager([YFinanceProvider()]),
+    cache=CandleCache(DATABASE_PATH),
+)
 
 
 class CandlesResponse(BaseModel):
@@ -33,10 +42,12 @@ def health_check() -> dict[str, str]:
 
 
 @app.get("/candles/{symbol}", response_model=CandlesResponse)
-def get_candles(symbol: str, years: int = Query(default=5, ge=1, le=10)) -> CandlesResponse:
+def get_candles(
+    symbol: str, years: int = Query(default=5, ge=1, le=10)
+) -> CandlesResponse:
     """Return validated daily candles for an NSE symbol."""
     try:
-        result = data_manager.get_daily_candles(symbol, years)
+        result = candle_service.get_daily_candles(symbol, years)
     except DataProviderError as error:
         raise HTTPException(status_code=502, detail=str(error)) from error
 
