@@ -221,3 +221,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# TradeLens local data (cache database)
+backend/data/
+*.db
