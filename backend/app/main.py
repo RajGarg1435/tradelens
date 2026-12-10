@@ -7,6 +7,7 @@ from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel
 
 from app.data.cache import CandleCache
+from app.data.instruments import load_instruments, search_instruments
 from app.data.manager import DataManager
 from app.data.models import Candle
 from app.data.provider import DataProviderError
@@ -14,7 +15,9 @@ from app.data.quality import check_candles
 from app.data.service import CandleService
 from app.data.yfinance_provider import YFinanceProvider
 
-DATABASE_PATH = Path(__file__).resolve().parent.parent / "data" / "tradelens.db"
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+DATABASE_PATH = BACKEND_DIR / "data" / "tradelens.db"
+RESOURCES_DIR = BACKEND_DIR / "resources"
 
 app = FastAPI(
     title="TradeLens API",
@@ -25,6 +28,11 @@ app = FastAPI(
 candle_service = CandleService(
     manager=DataManager([YFinanceProvider()]),
     cache=CandleCache(DATABASE_PATH),
+)
+
+instruments = load_instruments(
+    equity_path=RESOURCES_DIR / "EQUITY_L.csv",
+    etf_path=RESOURCES_DIR / "eq_etfseclist.csv",
 )
 
 
@@ -46,10 +54,32 @@ class CandlesResponse(BaseModel):
     candles: list[Candle]
 
 
+class InstrumentResponse(BaseModel):
+    """One search result."""
+
+    symbol: str
+    name: str
+    kind: str
+
+
 @app.get("/health")
 def health_check() -> dict[str, str]:
     """Report that the service is running."""
     return {"status": "ok"}
+
+
+@app.get("/search", response_model=list[InstrumentResponse])
+def search(
+    q: str = Query(min_length=1, max_length=50),
+    limit: int = Query(default=10, ge=1, le=50),
+) -> list[InstrumentResponse]:
+    """Suggest NSE equities and ETFs by symbol or company name."""
+    return [
+        InstrumentResponse(
+            symbol=item.symbol, name=item.name, kind=item.kind
+        )
+        for item in search_instruments(instruments, q, limit)
+    ]
 
 
 @app.get("/candles/{symbol}", response_model=CandlesResponse)
