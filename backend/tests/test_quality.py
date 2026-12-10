@@ -97,3 +97,33 @@ def test_unsorted_input_is_handled():
     candles = list(reversed(week_of_candles()))
 
     assert check_candles(candles) == []
+
+
+
+def test_extreme_intraday_range_is_reported():
+    wide = Candle(
+        day=date(2026, 12, 8),
+        open=44.3,
+        high=50.2,
+        low=44.05,
+        close=44.33,
+        volume=1000,
+    )
+
+    warnings = check_candles([wide])
+
+    assert codes(warnings) == ["WIDE_RANGE"]
+    assert warnings[0].day == date(2026, 12, 8)
+
+
+def test_normal_intraday_range_is_not_reported():
+    normal = Candle(
+        day=date(2026, 12, 8),
+        open=44.0,
+        high=44.6,
+        low=43.8,
+        close=44.3,
+        volume=1000,
+    )
+
+    assert check_candles([normal]) == []

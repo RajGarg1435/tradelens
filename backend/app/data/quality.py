@@ -30,14 +30,30 @@ def check_candles(
     candles: list[Candle],
     max_daily_move: float = 0.20,
     max_missing_weekdays: int = 3,
+    max_intraday_range: float = 0.10,
 ) -> list[QualityWarning]:
-    """Return warnings for duplicate dates, long gaps and extreme moves.
+    """Return warnings for extreme ranges, duplicate dates, gaps and moves.
 
     max_missing_weekdays tolerates normal market holidays until the NSE
-    holiday calendar is added.
+    holiday calendar is added. max_intraday_range is the high-low spread as a
+    share of the close; a very wide spread often means a bad price tick.
     """
     warnings: list[QualityWarning] = []
     ordered = sorted(candles, key=lambda candle: candle.day)
+
+    for candle in ordered:
+        spread = (candle.high - candle.low) / candle.close
+        if spread > max_intraday_range:
+            warnings.append(
+                QualityWarning(
+                    code="WIDE_RANGE",
+                    message=(
+                        f"High-low range is {spread:.1%} of the close on "
+                        f"{candle.day.isoformat()}; one of the prices may be a bad tick."
+                    ),
+                    day=candle.day,
+                )
+            )
 
     for previous, current in zip(ordered, ordered[1:]):
         if current.day == previous.day:
