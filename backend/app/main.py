@@ -223,8 +223,14 @@ def get_patterns(
             status_code=422, detail="No completed candles are available."
         )
 
+    ignore_days = {
+        warning.day
+        for warning in check_candles(candles)
+        if warning.code == "WIDE_RANGE"
+    }
     matches = [
-        PatternMatchResponse(**asdict(match)) for match in scan_patterns(candles)
+        PatternMatchResponse(**asdict(match))
+        for match in scan_patterns(candles, ignore_days=ignore_days)
     ]
 
     return PatternsResponse(
