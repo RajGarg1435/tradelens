@@ -93,3 +93,27 @@ def test_bearish_engulfing_needs_the_body_to_be_fully_covered():
     current = make_candle(open_=101.5, close=99)
 
     assert is_bearish_engulfing(previous, current) is False
+
+
+
+def test_bullish_engulfing_ignores_a_previous_candle_that_is_nearly_a_doji():
+    previous = make_candle(open_=100.0, close=99.98)
+    current = make_candle(open_=99.9, close=101)
+
+    assert is_bullish_engulfing(previous, current) is False
+
+
+def test_bearish_engulfing_ignores_a_previous_candle_that_is_nearly_a_doji():
+    # Based on GOLDBEES 2026-12-09 and 2026-12-10, where the previous body
+    # was only 0.02.
+    previous = make_candle(open_=105.55, close=105.57)
+    current = make_candle(open_=105.67, close=105.45)
+
+    assert is_bearish_engulfing(previous, current) is False
+
+
+def test_engulfing_still_works_when_the_previous_body_is_clearly_visible():
+    previous = make_candle(open_=102, close=101.5)
+    current = make_candle(open_=101.4, close=102.2)
+
+    assert is_bullish_engulfing(previous, current) is True

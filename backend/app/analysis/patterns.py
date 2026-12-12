@@ -61,9 +61,12 @@ def is_bullish_engulfing(previous: Candle, current: Candle) -> bool:
 
     The current body must start at or below the previous close, end at or
     above the previous open, and be strictly larger than the previous body.
+    A previous candle that is itself a doji is not counted, because
+    covering a body with no real size says nothing about the market.
     """
     return (
         previous.close < previous.open
+        and not is_doji(previous)
         and current.close > current.open
         and current.open <= previous.close
         and current.close >= previous.open
@@ -76,9 +79,12 @@ def is_bearish_engulfing(previous: Candle, current: Candle) -> bool:
 
     The current body must start at or above the previous close, end at or
     below the previous open, and be strictly larger than the previous body.
+    A previous candle that is itself a doji is not counted, because
+    covering a body with no real size says nothing about the market.
     """
     return (
         previous.close > previous.open
+        and not is_doji(previous)
         and current.close < current.open
         and current.open >= previous.close
         and current.close <= previous.open
