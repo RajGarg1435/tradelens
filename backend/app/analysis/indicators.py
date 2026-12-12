@@ -110,3 +110,28 @@ def rsi(closes: list[float], period: int = 14) -> list[float | None]:
         result[index + 1] = _rsi_value(average_gain, average_loss)
 
     return result
+
+def ema(values: list[float], period: int) -> list[float | None]:
+    """Exponential moving average seeded with a simple average.
+
+    The first value appears at index ``period - 1`` and equals the simple
+    average of the first ``period`` values. Each later value gives the newest
+    input a weight of ``2 / (period + 1)``. Earlier positions are None so the
+    result lines up with the input.
+    """
+    if period < 1:
+        raise ValueError("period must be at least 1")
+
+    result: list[float | None] = [None] * len(values)
+    if len(values) < period:
+        return result
+
+    weight = 2 / (period + 1)
+    value = sum(values[:period]) / period
+    result[period - 1] = value
+
+    for index in range(period, len(values)):
+        value = weight * values[index] + (1 - weight) * value
+        result[index] = value
+
+    return result
