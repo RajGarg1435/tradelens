@@ -49,3 +49,38 @@ def is_hammer(
         lower_wick >= min_lower_wick_to_body * body
         and upper_wick <= max_upper_wick_to_range * candle_range
     )
+
+
+def _body_size(candle: Candle) -> float:
+    """Absolute distance between the open and the close."""
+    return abs(candle.close - candle.open)
+
+
+def is_bullish_engulfing(previous: Candle, current: Candle) -> bool:
+    """Return True when a green candle fully covers the previous red body.
+
+    The current body must start at or below the previous close, end at or
+    above the previous open, and be strictly larger than the previous body.
+    """
+    return (
+        previous.close < previous.open
+        and current.close > current.open
+        and current.open <= previous.close
+        and current.close >= previous.open
+        and _body_size(current) > _body_size(previous)
+    )
+
+
+def is_bearish_engulfing(previous: Candle, current: Candle) -> bool:
+    """Return True when a red candle fully covers the previous green body.
+
+    The current body must start at or above the previous close, end at or
+    below the previous open, and be strictly larger than the previous body.
+    """
+    return (
+        previous.close > previous.open
+        and current.close < current.open
+        and current.open >= previous.close
+        and current.close <= previous.open
+        and _body_size(current) > _body_size(previous)
+    )
