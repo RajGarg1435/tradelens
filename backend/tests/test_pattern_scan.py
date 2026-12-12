@@ -127,3 +127,31 @@ def test_invalid_parameters_are_rejected():
         scan_patterns(candles, lookback=0)
     with pytest.raises(ValueError):
         scan_patterns(candles, min_trend_move=0)
+
+
+
+def test_patterns_on_ignored_days_are_not_reported():
+    candles = build([(100, 102, 98, 100.1)])
+
+    assert scan_patterns(candles, ignore_days={START}) == []
+
+
+def test_engulfing_is_not_reported_when_the_previous_day_is_ignored():
+    candles = build(downtrend_prefix() + [(99.8, 101.7, 99.6, 101.5)])
+    previous_day = START + timedelta(days=5)
+
+    assert scan_patterns(candles, ignore_days={previous_day}) == []
+
+
+def test_ignoring_one_day_does_not_hide_other_days():
+    candles = build(
+        [
+            (100, 102, 98, 100.1),
+            (100, 103.2, 99.8, 103),
+            (100, 102, 98, 100.1),
+        ]
+    )
+
+    matches = scan_patterns(candles, ignore_days={START})
+
+    assert [match.day for match in matches] == [START + timedelta(days=2)]
