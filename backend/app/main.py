@@ -1,5 +1,6 @@
 """TradeLens backend entry point."""
 
+from dataclasses import asdict
 from datetime import date
 from pathlib import Path
 from typing import Literal
@@ -7,6 +8,7 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel
 
+from app.analysis.indicator_rows import build_indicator_rows
 from app.analysis.indicators import atr
 from app.analysis.risk import RiskPlan, calculate_risk_plan
 from app.data.cache import CandleCache
@@ -92,6 +94,29 @@ class RiskResponse(BaseModel):
     plan: RiskPlanResponse
 
 
+class IndicatorRowResponse(BaseModel):
+    """Indicator values for one trading day. Null means not enough history."""
+
+    day: date
+    close: float
+    sma_50: float | None
+    sma_200: float | None
+    rsi_14: float | None
+    macd: float | None
+    macd_signal: float | None
+    macd_histogram: float | None
+    atr_14: float | None
+
+
+class IndicatorsResponse(BaseModel):
+    """Daily indicator rows for one instrument."""
+
+    symbol: str
+    source: str
+    count: int
+    rows: list[IndicatorRowResponse]
+
+
 @app.get("/health")
 def health_check() -> dict[str, str]:
     """Report that the service is running."""
@@ -135,6 +160,29 @@ def get_candles(
         count=len(result.candles),
         warnings=warnings,
         candles=result.candles,
+    )
+
+
+@app.get("/indicators/{symbol}", response_model=IndicatorsResponse)
+def get_indicators(
+    symbol: str, years: int = Query(default=2, ge=1, le=10)
+) -> IndicatorsResponse:
+    """Return SMA, RSI, MACD and ATR values for each trading day."""
+    try:
+        result = candle_service.get_daily_candles(symbol, years)
+    except DataProviderError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+
+    rows = [
+        IndicatorRowResponse(**asdict(row))
+        for row in build_indicator_rows(result.candles)
+    ]
+
+    return IndicatorsResponse(
+        symbol=symbol.strip().upper(),
+        source=result.source,
+        count=len(rows),
+        rows=rows,
     )
 
 
