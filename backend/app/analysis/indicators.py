@@ -1,5 +1,7 @@
 """Technical indicators calculated from daily price data."""
 
+from typing import NamedTuple
+
 
 def sma(values: list[float], period: int) -> list[float | None]:
     """Simple moving average.
@@ -74,6 +76,7 @@ def atr(
         result[index] = value
     return result
 
+
 def _rsi_value(average_gain: float, average_loss: float) -> float:
     """Convert average gain and loss into an RSI value between 0 and 100."""
     if average_loss == 0:
@@ -90,7 +93,7 @@ def rsi(closes: list[float], period: int = 14) -> list[float | None]:
     Earlier positions are None so the result lines up with the input.
     """
     if period < 1:
-        raise ValueError("period must be at least 1")
+        raise ValueError("Period must be at least 1.")
 
     result: list[float | None] = [None] * len(closes)
     if len(closes) <= period:
@@ -111,6 +114,7 @@ def rsi(closes: list[float], period: int = 14) -> list[float | None]:
 
     return result
 
+
 def ema(values: list[float], period: int) -> list[float | None]:
     """Exponential moving average seeded with a simple average.
 
@@ -120,7 +124,7 @@ def ema(values: list[float], period: int) -> list[float | None]:
     result lines up with the input.
     """
     if period < 1:
-        raise ValueError("period must be at least 1")
+        raise ValueError("Period must be at least 1.")
 
     result: list[float | None] = [None] * len(values)
     if len(values) < period:
@@ -135,3 +139,52 @@ def ema(values: list[float], period: int) -> list[float | None]:
         result[index] = value
 
     return result
+
+
+class MacdResult(NamedTuple):
+    """MACD line, signal line and histogram, aligned with the input prices."""
+
+    macd: list[float | None]
+    signal: list[float | None]
+    histogram: list[float | None]
+
+
+def macd(
+    closes: list[float],
+    fast_period: int = 12,
+    slow_period: int = 26,
+    signal_period: int = 9,
+) -> MacdResult:
+    """Moving Average Convergence Divergence.
+
+    The MACD line is the fast EMA minus the slow EMA. The signal line is an
+    EMA of the MACD line, and the histogram is the MACD line minus the signal
+    line. Positions without enough history are None.
+    """
+    if min(fast_period, slow_period, signal_period) < 1:
+        raise ValueError("Periods must be at least 1.")
+    if fast_period >= slow_period:
+        raise ValueError("Fast period must be smaller than slow period.")
+
+    fast = ema(closes, fast_period)
+    slow = ema(closes, slow_period)
+    macd_line: list[float | None] = [
+        fast_value - slow_value
+        if fast_value is not None and slow_value is not None
+        else None
+        for fast_value, slow_value in zip(fast, slow)
+    ]
+
+    signal_line: list[float | None] = [None] * len(closes)
+    histogram: list[float | None] = [None] * len(closes)
+
+    first_index = slow_period - 1
+    macd_values = [value for value in macd_line if value is not None]
+    for offset, signal_value in enumerate(ema(macd_values, signal_period)):
+        if signal_value is None:
+            continue
+        index = first_index + offset
+        signal_line[index] = signal_value
+        histogram[index] = macd_line[index] - signal_value
+
+    return MacdResult(macd_line, signal_line, histogram)
