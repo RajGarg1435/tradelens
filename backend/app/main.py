@@ -10,10 +10,12 @@ from pydantic import BaseModel
 
 from app.analysis.indicator_rows import build_indicator_rows
 from app.analysis.indicators import atr
+from app.analysis.pattern_scan import scan_patterns
 from app.analysis.risk import RiskPlan, calculate_risk_plan
 from app.data.cache import CandleCache
 from app.data.instruments import load_instruments, search_instruments
 from app.data.manager import DataManager
+from app.data.market_hours import drop_incomplete_candle
 from app.data.models import Candle
 from app.data.provider import DataProviderError
 from app.data.quality import check_candles
@@ -117,6 +119,25 @@ class IndicatorsResponse(BaseModel):
     rows: list[IndicatorRowResponse]
 
 
+class PatternMatchResponse(BaseModel):
+    """One candlestick pattern found on one trading day."""
+
+    day: date
+    pattern: str
+    bias: str
+    trend: str | None
+
+
+class PatternsResponse(BaseModel):
+    """Candlestick patterns found in the completed candles of one instrument."""
+
+    symbol: str
+    source: str
+    as_of: date
+    count: int
+    matches: list[PatternMatchResponse]
+
+
 @app.get("/health")
 def health_check() -> dict[str, str]:
     """Report that the service is running."""
@@ -183,6 +204,35 @@ def get_indicators(
         source=result.source,
         count=len(rows),
         rows=rows,
+    )
+
+
+@app.get("/patterns/{symbol}", response_model=PatternsResponse)
+def get_patterns(
+    symbol: str, years: int = Query(default=1, ge=1, le=10)
+) -> PatternsResponse:
+    """Return candlestick patterns found in completed trading days only."""
+    try:
+        result = candle_service.get_daily_candles(symbol, years)
+    except DataProviderError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+
+    candles = drop_incomplete_candle(result.candles)
+    if not candles:
+        raise HTTPException(
+            status_code=422, detail="No completed candles are available."
+        )
+
+    matches = [
+        PatternMatchResponse(**asdict(match)) for match in scan_patterns(candles)
+    ]
+
+    return PatternsResponse(
+        symbol=symbol.strip().upper(),
+        source=result.source,
+        as_of=candles[-1].day,
+        count=len(matches),
+        matches=matches,
     )
 
 
