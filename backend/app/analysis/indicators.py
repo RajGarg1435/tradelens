@@ -73,3 +73,40 @@ def atr(
         value = (value * (period - 1) + ranges[index]) / period
         result[index] = value
     return result
+
+def _rsi_value(average_gain: float, average_loss: float) -> float:
+    """Convert average gain and loss into an RSI value between 0 and 100."""
+    if average_loss == 0:
+        return 50.0 if average_gain == 0 else 100.0
+    relative_strength = average_gain / average_loss
+    return 100 - 100 / (1 + relative_strength)
+
+
+def rsi(closes: list[float], period: int = 14) -> list[float | None]:
+    """Relative Strength Index with Wilder smoothing.
+
+    The first value appears at index ``period`` because ``period`` price
+    changes are needed, and ``period`` changes need ``period + 1`` closes.
+    Earlier positions are None so the result lines up with the input.
+    """
+    if period < 1:
+        raise ValueError("period must be at least 1")
+
+    result: list[float | None] = [None] * len(closes)
+    if len(closes) <= period:
+        return result
+
+    changes = [closes[i] - closes[i - 1] for i in range(1, len(closes))]
+    gains = [max(change, 0.0) for change in changes]
+    losses = [max(-change, 0.0) for change in changes]
+
+    average_gain = sum(gains[:period]) / period
+    average_loss = sum(losses[:period]) / period
+    result[period] = _rsi_value(average_gain, average_loss)
+
+    for index in range(period, len(changes)):
+        average_gain = (average_gain * (period - 1) + gains[index]) / period
+        average_loss = (average_loss * (period - 1) + losses[index]) / period
+        result[index + 1] = _rsi_value(average_gain, average_loss)
+
+    return result
