@@ -2,10 +2,13 @@
 
 from datetime import date
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel
 
+from app.analysis.indicators import atr
+from app.analysis.risk import RiskPlan, calculate_risk_plan
 from app.data.cache import CandleCache
 from app.data.instruments import load_instruments, search_instruments
 from app.data.manager import DataManager
@@ -18,6 +21,7 @@ from app.data.yfinance_provider import YFinanceProvider
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 DATABASE_PATH = BACKEND_DIR / "data" / "tradelens.db"
 RESOURCES_DIR = BACKEND_DIR / "resources"
+ATR_PERIOD = 14
 
 app = FastAPI(
     title="TradeLens API",
@@ -60,6 +64,16 @@ class InstrumentResponse(BaseModel):
     symbol: str
     name: str
     kind: str
+
+
+class RiskResponse(BaseModel):
+    """A risk plan for one instrument, based on its latest ATR."""
+
+    symbol: str
+    source: str
+    as_of: date
+    atr_period: int
+    plan: dict
 
 
 @app.get("/health")
@@ -105,4 +119,53 @@ def get_candles(
         count=len(result.candles),
         warnings=warnings,
         candles=result.candles,
+    )
+
+
+@app.get("/risk/{symbol}", response_model=RiskResponse)
+def get_risk_plan(
+    symbol: str,
+    capital: float = Query(gt=0),
+    risk_percent: float = Query(default=1.0, gt=0, le=100),
+    atr_multiplier: Literal[1.0, 1.5, 2.0] = 1.5,
+    reward_to_risk: float = Query(default=2.0, gt=0),
+) -> RiskResponse:
+    """Stop-loss, target and position size from the latest ATR (14)."""
+    try:
+        result = candle_service.get_daily_candles(symbol, years=1)
+    except DataProviderError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+
+    candles = result.candles
+    atr_values = atr(
+        [candle.high for candle in candles],
+        [candle.low for candle in candles],
+        [candle.close for candle in candles],
+        period=ATR_PERIOD,
+    )
+    latest_atr = atr_values[-1]
+    if latest_atr is None:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Not enough history to calculate ATR({ATR_PERIOD}).",
+        )
+
+    try:
+        plan: RiskPlan = calculate_risk_plan(
+            entry=candles[-1].close,
+            atr=latest_atr,
+            capital=capital,
+            risk_percent=risk_percent,
+            atr_multiplier=atr_multiplier,
+            reward_to_risk=reward_to_risk,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+    return RiskResponse(
+        symbol=symbol.strip().upper(),
+        source=result.source,
+        as_of=candles[-1].day,
+        atr_period=ATR_PERIOD,
+        plan=plan.__dict__,
     )
