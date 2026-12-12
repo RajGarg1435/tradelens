@@ -66,6 +66,22 @@ class InstrumentResponse(BaseModel):
     kind: str
 
 
+class RiskPlanResponse(BaseModel):
+    """Stop-loss, target and position size for one trade idea."""
+
+    entry: float
+    atr: float
+    atr_multiplier: float
+    stop_loss: float
+    risk_per_unit: float
+    risk_amount: float
+    quantity: int
+    target: float
+    reward_to_risk: float
+    capital_required: float
+    exceeds_capital: bool
+
+
 class RiskResponse(BaseModel):
     """A risk plan for one instrument, based on its latest ATR."""
 
@@ -73,7 +89,7 @@ class RiskResponse(BaseModel):
     source: str
     as_of: date
     atr_period: int
-    plan: dict
+    plan: RiskPlanResponse
 
 
 @app.get("/health")
@@ -167,5 +183,5 @@ def get_risk_plan(
         source=result.source,
         as_of=candles[-1].day,
         atr_period=ATR_PERIOD,
-        plan=plan.__dict__,
+        plan=RiskPlanResponse(**plan.__dict__),
     )
