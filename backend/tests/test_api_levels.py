@@ -13,16 +13,17 @@ from app.data.provider import DataProviderError
 START = date(2024, 1, 1)
 
 
-def wave_candles() -> list[Candle]:
-    """100 candles on a triangle wave between 90 and 100, period 20.
+def triangle(index: int, base: float) -> float:
+    """A triangle wave from ``base`` up to ``base + 10`` and back, period 20."""
+    position = index % 20
+    return base + (position if position <= 10 else 20 - position)
 
-    Peaks (high 100.5) fall on days 10, 30, 50, 70 and 90. Troughs (low 89.5)
-    fall on days 20, 40, 60 and 80. The last close is 91.
-    """
+
+def build_candles(bases: list[float]) -> list[Candle]:
+    """One candle per base value, with a range of 1 around the close."""
     candles = []
-    for index in range(100):
-        position = index % 20
-        close = 90 + position if position <= 10 else 90 + (20 - position)
+    for index, base in enumerate(bases):
+        close = triangle(index, base)
         candles.append(
             Candle(
                 day=START + timedelta(days=index),
@@ -36,13 +37,23 @@ def wave_candles() -> list[Candle]:
     return candles
 
 
+# One band: peaks (high 100.5) on days 10, 30, 50, 70, 90 and troughs
+# (low 89.5) on days 20, 40, 60, 80. The last close is 91.
+WAVE = build_candles([90] * 100)
+
+# Three bands in a row: 70-80, then 110-120, then 90-100. The last close is 91.
+# Supports below it: 89.5, 80.5, 69.5. Resistances above it: 100.5, 109.5, 120.5.
+STEPS = build_candles([70] * 60 + [110] * 60 + [90] * 60)
+
+
 class FakeCandleService:
     """Stands in for the real service so no network or database is used."""
 
     def get_daily_candles(self, symbol: str, years: int):
         if symbol == "BROKEN":
             raise DataProviderError("Provider is down.")
-        return SimpleNamespace(source="fake", candles=wave_candles())
+        candles = STEPS if symbol == "STEPS" else WAVE
+        return SimpleNamespace(source="fake", candles=candles)
 
 
 @pytest.fixture
@@ -68,6 +79,30 @@ def test_levels_returns_nearest_support_and_resistance(client):
     assert len(body["resistances"]) == 1
     assert body["resistances"][0]["price"] == pytest.approx(100.5)
     assert body["resistances"][0]["touches"] == 5
+
+
+def test_levels_default_limit_is_three_per_side_nearest_first(client):
+    body = client.get("/levels/STEPS").json()
+
+    assert body["price"] == 91.0
+    assert [level["price"] for level in body["supports"]] == [89.5, 80.5, 69.5]
+    assert [level["price"] for level in body["resistances"]] == [
+        100.5,
+        109.5,
+        120.5,
+    ]
+
+
+def test_levels_limit_keeps_only_the_nearest_levels(client):
+    body = client.get("/levels/STEPS?limit=2").json()
+
+    assert [level["price"] for level in body["supports"]] == [89.5, 80.5]
+    assert [level["price"] for level in body["resistances"]] == [100.5, 109.5]
+
+
+def test_levels_rejects_invalid_limit(client):
+    assert client.get("/levels/STEPS?limit=0").status_code == 422
+    assert client.get("/levels/STEPS?limit=11").status_code == 422
 
 
 def test_levels_reports_provider_failure_as_502(client):

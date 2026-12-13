@@ -12,7 +12,7 @@ from app.analysis.indicator_rows import build_indicator_rows
 from app.analysis.indicators import atr
 from app.analysis.pattern_scan import scan_patterns
 from app.analysis.risk import RiskPlan, calculate_risk_plan
-from app.analysis.support_resistance import analyze_levels
+from app.analysis.support_resistance import Level, analyze_levels
 from app.data.cache import CandleCache
 from app.data.instruments import load_instruments, search_instruments
 from app.data.manager import DataManager
@@ -263,11 +263,26 @@ def get_patterns(
     )
 
 
+def to_level_response(level: Level) -> LevelResponse:
+    """Convert a level to its response model with the price rounded."""
+    return LevelResponse(
+        price=round(level.price, 2),
+        touches=level.touches,
+        low=level.low,
+        high=level.high,
+    )
+
+
 @app.get("/levels/{symbol}", response_model=LevelsResponse)
 def get_levels(
-    symbol: str, years: int = Query(default=2, ge=1, le=10)
+    symbol: str,
+    years: int = Query(default=2, ge=1, le=10),
+    limit: int = Query(default=3, ge=1, le=10),
 ) -> LevelsResponse:
-    """Return support and resistance zones around the latest completed close."""
+    """Return the nearest support and resistance zones around the latest close.
+
+    ``limit`` is the maximum number of zones returned on each side.
+    """
     try:
         result = candle_service.get_daily_candles(symbol, years)
     except DataProviderError as error:
@@ -292,9 +307,9 @@ def get_levels(
         source=result.source,
         as_of=candles[-1].day,
         price=levels.price,
-        supports=[LevelResponse(**asdict(level)) for level in levels.supports],
+        supports=[to_level_response(level) for level in levels.supports[:limit]],
         resistances=[
-            LevelResponse(**asdict(level)) for level in levels.resistances
+            to_level_response(level) for level in levels.resistances[:limit]
         ],
     )
 
