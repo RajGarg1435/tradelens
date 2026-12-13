@@ -1,5 +1,6 @@
 """Support and resistance levels found from swing highs and swing lows."""
 
+from dataclasses import dataclass
 from typing import NamedTuple
 
 
@@ -8,6 +9,20 @@ class Pivots(NamedTuple):
 
     highs: list[int]
     lows: list[int]
+
+
+@dataclass(frozen=True)
+class Level:
+    """A price zone where the market turned several times.
+
+    ``price`` is the average of the pivots in the zone, ``touches`` is how
+    many pivots formed it, and ``low`` and ``high`` are the zone edges.
+    """
+
+    price: float
+    touches: int
+    low: float
+    high: float
 
 
 def find_pivots(
@@ -42,3 +57,38 @@ def find_pivots(
             pivot_lows.append(index)
 
     return Pivots(pivot_highs, pivot_lows)
+
+
+def cluster_levels(
+    prices: list[float], tolerance: float = 0.01, min_touches: int = 2
+) -> list[Level]:
+    """Group nearby pivot prices into levels, sorted from low to high.
+
+    A zone starts at its lowest price and takes in every price up to
+    ``tolerance`` (a fraction, so 0.01 is 1%) above that starting price.
+    Measuring from the lowest price stops slowly rising prices from chaining
+    into one huge zone. Zones with fewer than ``min_touches`` pivots are
+    dropped, because a single turn may be a coincidence.
+    """
+    if tolerance <= 0:
+        raise ValueError("Tolerance must be above 0.")
+    if min_touches < 1:
+        raise ValueError("Minimum touches must be at least 1.")
+
+    zones: list[list[float]] = []
+    for price in sorted(prices):
+        if zones and price <= zones[-1][0] * (1 + tolerance):
+            zones[-1].append(price)
+        else:
+            zones.append([price])
+
+    return [
+        Level(
+            price=sum(zone) / len(zone),
+            touches=len(zone),
+            low=zone[0],
+            high=zone[-1],
+        )
+        for zone in zones
+        if len(zone) >= min_touches
+    ]
