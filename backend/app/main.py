@@ -12,6 +12,7 @@ from app.analysis.indicator_rows import build_indicator_rows
 from app.analysis.indicators import atr
 from app.analysis.pattern_scan import scan_patterns
 from app.analysis.risk import RiskPlan, calculate_risk_plan
+from app.analysis.support_resistance import analyze_levels
 from app.data.cache import CandleCache
 from app.data.instruments import load_instruments, search_instruments
 from app.data.manager import DataManager
@@ -138,6 +139,26 @@ class PatternsResponse(BaseModel):
     matches: list[PatternMatchResponse]
 
 
+class LevelResponse(BaseModel):
+    """One support or resistance zone."""
+
+    price: float
+    touches: int
+    low: float
+    high: float
+
+
+class LevelsResponse(BaseModel):
+    """Support and resistance zones around the latest completed close."""
+
+    symbol: str
+    source: str
+    as_of: date
+    price: float
+    supports: list[LevelResponse]
+    resistances: list[LevelResponse]
+
+
 @app.get("/health")
 def health_check() -> dict[str, str]:
     """Report that the service is running."""
@@ -239,6 +260,42 @@ def get_patterns(
         as_of=candles[-1].day,
         count=len(matches),
         matches=matches,
+    )
+
+
+@app.get("/levels/{symbol}", response_model=LevelsResponse)
+def get_levels(
+    symbol: str, years: int = Query(default=2, ge=1, le=10)
+) -> LevelsResponse:
+    """Return support and resistance zones around the latest completed close."""
+    try:
+        result = candle_service.get_daily_candles(symbol, years)
+    except DataProviderError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+
+    completed = drop_incomplete_candle(result.candles)
+    bad_days = {
+        warning.day
+        for warning in check_candles(completed)
+        if warning.code == "WIDE_RANGE"
+    }
+    candles = [candle for candle in completed if candle.day not in bad_days]
+    if not candles:
+        raise HTTPException(
+            status_code=422, detail="No completed candles are available."
+        )
+
+    levels = analyze_levels(candles)
+
+    return LevelsResponse(
+        symbol=symbol.strip().upper(),
+        source=result.source,
+        as_of=candles[-1].day,
+        price=levels.price,
+        supports=[LevelResponse(**asdict(level)) for level in levels.supports],
+        resistances=[
+            LevelResponse(**asdict(level)) for level in levels.resistances
+        ],
     )
 
 
