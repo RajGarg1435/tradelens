@@ -12,12 +12,17 @@ from app.data.models import Candle
 
 @dataclass(frozen=True)
 class SignalPoint:
-    """The signal that was available at the close of one trading day."""
+    """The signal that was available at the close of one trading day.
+
+    ``atr`` is the ATR (14) on that day, or None when there is not enough
+    history. A backtest uses it to place the stop-loss and target.
+    """
 
     day: date
     close: float
     label: str
     score: int
+    atr: float | None
 
 
 def build_signal_history(
@@ -47,6 +52,7 @@ def build_signal_history(
                 close=row.close,
                 label=signal.label,
                 score=signal.score,
+                atr=row.atr_14,
             )
         )
     return history
