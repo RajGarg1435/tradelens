@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from typing import NamedTuple
 
+from app.data.models import Candle
+
 
 class Pivots(NamedTuple):
     """Indexes of swing highs and swing lows in a price series."""
@@ -23,6 +25,15 @@ class Level:
     touches: int
     low: float
     high: float
+
+
+@dataclass(frozen=True)
+class SupportResistance:
+    """Levels around the latest price, nearest first."""
+
+    price: float
+    supports: list[Level]
+    resistances: list[Level]
 
 
 def find_pivots(
@@ -92,3 +103,40 @@ def cluster_levels(
         for zone in zones
         if len(zone) >= min_touches
     ]
+
+
+def analyze_levels(
+    candles: list[Candle],
+    window: int = 3,
+    tolerance: float = 0.01,
+    min_touches: int = 2,
+) -> SupportResistance:
+    """Find the support and resistance levels around the latest close.
+
+    Swing highs and swing lows are grouped into levels together, because a
+    broken resistance turns into support and the reverse. Levels at or below
+    the latest close are supports and levels above it are resistances. Both
+    lists start with the level nearest to the price.
+    """
+    if not candles:
+        raise ValueError("At least one candle is required.")
+
+    highs = [candle.high for candle in candles]
+    lows = [candle.low for candle in candles]
+    pivots = find_pivots(highs, lows, window)
+    pivot_prices = [highs[index] for index in pivots.highs] + [
+        lows[index] for index in pivots.lows
+    ]
+    levels = cluster_levels(pivot_prices, tolerance, min_touches)
+
+    price = candles[-1].close
+    supports = sorted(
+        (level for level in levels if level.price <= price),
+        key=lambda level: level.price,
+        reverse=True,
+    )
+    resistances = sorted(
+        (level for level in levels if level.price > price),
+        key=lambda level: level.price,
+    )
+    return SupportResistance(price, supports, resistances)
