@@ -12,6 +12,7 @@ from app.analysis.indicator_rows import build_indicator_rows
 from app.analysis.indicators import atr
 from app.analysis.pattern_scan import scan_patterns
 from app.analysis.risk import RiskPlan, calculate_risk_plan
+from app.analysis.signal import build_signal
 from app.analysis.support_resistance import Level, analyze_levels
 from app.data.cache import CandleCache
 from app.data.instruments import load_instruments, search_instruments
@@ -27,6 +28,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 DATABASE_PATH = BACKEND_DIR / "data" / "tradelens.db"
 RESOURCES_DIR = BACKEND_DIR / "resources"
 ATR_PERIOD = 14
+SIGNAL_DISCLAIMER = "For analysis only. Not investment advice."
 
 app = FastAPI(
     title="TradeLens API",
@@ -157,6 +159,27 @@ class LevelsResponse(BaseModel):
     price: float
     supports: list[LevelResponse]
     resistances: list[LevelResponse]
+
+
+class SignalComponentResponse(BaseModel):
+    """One expert's vote in the signal, with the reason for it."""
+
+    name: str
+    score: int
+    reason: str
+
+
+class SignalResponse(BaseModel):
+    """The BUY, HOLD or AVOID signal for the latest completed day."""
+
+    symbol: str
+    source: str
+    as_of: date
+    label: str
+    score: int
+    max_score: int
+    components: list[SignalComponentResponse]
+    disclaimer: str
 
 
 @app.get("/health")
@@ -311,6 +334,48 @@ def get_levels(
         resistances=[
             to_level_response(level) for level in levels.resistances[:limit]
         ],
+    )
+
+
+@app.get("/signal/{symbol}", response_model=SignalResponse)
+def get_signal(
+    symbol: str, years: int = Query(default=2, ge=1, le=10)
+) -> SignalResponse:
+    """Return the rule-based signal for the latest completed trading day."""
+    try:
+        result = candle_service.get_daily_candles(symbol, years)
+    except DataProviderError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+
+    completed = drop_incomplete_candle(result.candles)
+    bad_days = {
+        warning.day
+        for warning in check_candles(completed)
+        if warning.code == "WIDE_RANGE"
+    }
+    candles = [candle for candle in completed if candle.day not in bad_days]
+    if not candles:
+        raise HTTPException(
+            status_code=422, detail="No completed candles are available."
+        )
+
+    latest_row = build_indicator_rows(candles)[-1]
+    signal = build_signal(
+        latest_row, scan_patterns(candles), analyze_levels(candles)
+    )
+
+    return SignalResponse(
+        symbol=symbol.strip().upper(),
+        source=result.source,
+        as_of=latest_row.day,
+        label=signal.label,
+        score=signal.score,
+        max_score=signal.max_score,
+        components=[
+            SignalComponentResponse(**asdict(component))
+            for component in signal.components
+        ],
+        disclaimer=SIGNAL_DISCLAIMER,
     )
 
 
