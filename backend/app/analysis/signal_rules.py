@@ -6,11 +6,16 @@ so the final signal can always be explained to the user.
 """
 
 from dataclasses import dataclass
+from datetime import date
 
 from app.analysis.indicator_rows import IndicatorRow
+from app.analysis.pattern_scan import PatternMatch
+from app.analysis.support_resistance import SupportResistance
 
 RSI_OVERSOLD = 30.0
 RSI_OVERBOUGHT = 70.0
+PATTERN_MAX_AGE_DAYS = 3
+LEVEL_DISTANCE_IN_ATR = 1.0
 
 NOT_ENOUGH_HISTORY = "Not enough history yet."
 
@@ -82,3 +87,97 @@ def macd_component(row: IndicatorRow) -> SignalComponent:
             "MACD", -1, "MACD is below its signal line (momentum is falling)."
         )
     return SignalComponent("MACD", 0, "MACD is level with its signal line.")
+
+
+def _describe_patterns(matches: list[PatternMatch]) -> str:
+    """List patterns as 'hammer on 2024-06-07, ...'."""
+    return ", ".join(
+        f"{match.pattern.replace('_', ' ')} on {match.day.isoformat()}"
+        for match in matches
+    )
+
+
+def pattern_component(
+    matches: list[PatternMatch],
+    as_of: date,
+    max_age_days: int = PATTERN_MAX_AGE_DAYS,
+) -> SignalComponent:
+    """Vote on recent candlestick patterns.
+
+    Only patterns from the last ``max_age_days`` calendar days up to and
+    including ``as_of`` count. Bullish patterns alone vote +1, bearish
+    patterns alone vote -1, and anything else (none, only a doji, or both
+    directions) votes 0.
+    """
+    recent = [
+        match for match in matches if 0 <= (as_of - match.day).days <= max_age_days
+    ]
+    bullish = [match for match in recent if match.bias == "bullish"]
+    bearish = [match for match in recent if match.bias == "bearish"]
+
+    if bullish and not bearish:
+        return SignalComponent(
+            "Patterns", 1, f"Bullish pattern: {_describe_patterns(bullish)}."
+        )
+    if bearish and not bullish:
+        return SignalComponent(
+            "Patterns", -1, f"Bearish pattern: {_describe_patterns(bearish)}."
+        )
+    if bullish and bearish:
+        return SignalComponent(
+            "Patterns", 0, "Bullish and bearish patterns cancel each other out."
+        )
+    return SignalComponent(
+        "Patterns",
+        0,
+        f"No directional candlestick pattern in the last {max_age_days} days.",
+    )
+
+
+def levels_component(
+    levels: SupportResistance, atr: float | None
+) -> SignalComponent:
+    """Vote on how close the price is to support or resistance.
+
+    "Close" means within ``LEVEL_DISTANCE_IN_ATR`` times the ATR, so the
+    rule scales with how much the instrument normally moves in a day. Being
+    close to support votes +1, close to resistance votes -1, and being close
+    to both or to neither votes 0.
+    """
+    if atr is None:
+        return SignalComponent("Levels", 0, NOT_ENOUGH_HISTORY)
+
+    reach = atr * LEVEL_DISTANCE_IN_ATR
+    near_support = (
+        levels.supports[0]
+        if levels.supports and levels.price - levels.supports[0].price <= reach
+        else None
+    )
+    near_resistance = (
+        levels.resistances[0]
+        if levels.resistances
+        and levels.resistances[0].price - levels.price <= reach
+        else None
+    )
+
+    if near_support and not near_resistance:
+        return SignalComponent(
+            "Levels",
+            1,
+            f"Price {levels.price:.2f} is close to support at "
+            f"{near_support.price:.2f}.",
+        )
+    if near_resistance and not near_support:
+        return SignalComponent(
+            "Levels",
+            -1,
+            f"Price {levels.price:.2f} is close to resistance at "
+            f"{near_resistance.price:.2f}.",
+        )
+    if near_support and near_resistance:
+        return SignalComponent(
+            "Levels", 0, "Price is squeezed between support and resistance."
+        )
+    return SignalComponent(
+        "Levels", 0, "Price is not close to a support or resistance level."
+    )
