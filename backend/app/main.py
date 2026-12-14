@@ -8,11 +8,14 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel
 
+from app.analysis.backtest import run_backtest
+from app.analysis.backtest_metrics import buy_and_hold_curve, compute_metrics
 from app.analysis.indicator_rows import build_indicator_rows
 from app.analysis.indicators import atr
 from app.analysis.pattern_scan import scan_patterns
 from app.analysis.risk import RiskPlan, calculate_risk_plan
 from app.analysis.signal import build_signal
+from app.analysis.signal_history import build_signal_history
 from app.analysis.support_resistance import Level, analyze_levels
 from app.data.cache import CandleCache
 from app.data.instruments import load_instruments, search_instruments
@@ -28,7 +31,12 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 DATABASE_PATH = BACKEND_DIR / "data" / "tradelens.db"
 RESOURCES_DIR = BACKEND_DIR / "resources"
 ATR_PERIOD = 14
+DEFAULT_COST_RATE = 0.001
 SIGNAL_DISCLAIMER = "For analysis only. Not investment advice."
+BACKTEST_DISCLAIMER = (
+    "Past performance does not guarantee future results. "
+    "For analysis only. Not investment advice."
+)
 
 app = FastAPI(
     title="TradeLens API",
@@ -182,6 +190,82 @@ class SignalResponse(BaseModel):
     disclaimer: str
 
 
+class MetricsResponse(BaseModel):
+    """Performance summary of one equity curve. Returns are fractions."""
+
+    total_return: float
+    annual_return: float
+    max_drawdown: float
+    sharpe_ratio: float | None
+    win_rate: float | None
+    trades: int
+
+
+class TradeResponse(BaseModel):
+    """One completed backtest trade. ``pnl`` is net of charges."""
+
+    entry_day: date
+    exit_day: date
+    entry_price: float
+    exit_price: float
+    quantity: int
+    exit_reason: str
+    pnl: float
+
+
+class EquityPointResponse(BaseModel):
+    """Account value at the close of one day."""
+
+    day: date
+    equity: float
+
+
+class BacktestResponse(BaseModel):
+    """Backtest of the signal strategy next to buy-and-hold."""
+
+    symbol: str
+    source: str
+    period_start: date
+    period_end: date
+    capital: float
+    cost_rate: float
+    strategy: MetricsResponse
+    buy_and_hold: MetricsResponse
+    trades: list[TradeResponse]
+    strategy_curve: list[EquityPointResponse]
+    buy_and_hold_curve: list[EquityPointResponse]
+    disclaimer: str
+
+
+def clean_completed_candles(candles: list[Candle]) -> list[Candle]:
+    """Drop today's unfinished candle and candles with a suspected bad tick.
+
+    Raises a 422 error when nothing is left to analyse.
+    """
+    completed = drop_incomplete_candle(candles)
+    bad_days = {
+        warning.day
+        for warning in check_candles(completed)
+        if warning.code == "WIDE_RANGE"
+    }
+    clean = [candle for candle in completed if candle.day not in bad_days]
+    if not clean:
+        raise HTTPException(
+            status_code=422, detail="No completed candles are available."
+        )
+    return clean
+
+
+def to_level_response(level: Level) -> LevelResponse:
+    """Convert a level to its response model with the price rounded."""
+    return LevelResponse(
+        price=round(level.price, 2),
+        touches=level.touches,
+        low=level.low,
+        high=level.high,
+    )
+
+
 @app.get("/health")
 def health_check() -> dict[str, str]:
     """Report that the service is running."""
@@ -286,16 +370,6 @@ def get_patterns(
     )
 
 
-def to_level_response(level: Level) -> LevelResponse:
-    """Convert a level to its response model with the price rounded."""
-    return LevelResponse(
-        price=round(level.price, 2),
-        touches=level.touches,
-        low=level.low,
-        high=level.high,
-    )
-
-
 @app.get("/levels/{symbol}", response_model=LevelsResponse)
 def get_levels(
     symbol: str,
@@ -311,18 +385,7 @@ def get_levels(
     except DataProviderError as error:
         raise HTTPException(status_code=502, detail=str(error)) from error
 
-    completed = drop_incomplete_candle(result.candles)
-    bad_days = {
-        warning.day
-        for warning in check_candles(completed)
-        if warning.code == "WIDE_RANGE"
-    }
-    candles = [candle for candle in completed if candle.day not in bad_days]
-    if not candles:
-        raise HTTPException(
-            status_code=422, detail="No completed candles are available."
-        )
-
+    candles = clean_completed_candles(result.candles)
     levels = analyze_levels(candles)
 
     return LevelsResponse(
@@ -347,18 +410,7 @@ def get_signal(
     except DataProviderError as error:
         raise HTTPException(status_code=502, detail=str(error)) from error
 
-    completed = drop_incomplete_candle(result.candles)
-    bad_days = {
-        warning.day
-        for warning in check_candles(completed)
-        if warning.code == "WIDE_RANGE"
-    }
-    candles = [candle for candle in completed if candle.day not in bad_days]
-    if not candles:
-        raise HTTPException(
-            status_code=422, detail="No completed candles are available."
-        )
-
+    candles = clean_completed_candles(result.candles)
     latest_row = build_indicator_rows(candles)[-1]
     signal = build_signal(
         latest_row, scan_patterns(candles), analyze_levels(candles)
@@ -376,6 +428,66 @@ def get_signal(
             for component in signal.components
         ],
         disclaimer=SIGNAL_DISCLAIMER,
+    )
+
+
+@app.get("/backtest/{symbol}", response_model=BacktestResponse)
+def get_backtest(
+    symbol: str,
+    years: int = Query(default=5, ge=1, le=10),
+    capital: float = Query(default=100_000.0, gt=0),
+    risk_percent: float = Query(default=1.0, gt=0, le=100),
+    atr_multiplier: Literal[1.0, 1.5, 2.0] = 1.5,
+    reward_to_risk: float = Query(default=2.0, gt=0),
+    cost_rate: float = Query(default=DEFAULT_COST_RATE, ge=0, le=0.05),
+) -> BacktestResponse:
+    """Backtest the signal strategy and compare it with buy-and-hold."""
+    try:
+        result = candle_service.get_daily_candles(symbol, years)
+    except DataProviderError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+
+    candles = clean_completed_candles(result.candles)
+    history = build_signal_history(candles)
+
+    try:
+        backtest = run_backtest(
+            candles,
+            history,
+            capital=capital,
+            risk_percent=risk_percent,
+            atr_multiplier=atr_multiplier,
+            reward_to_risk=reward_to_risk,
+            cost_rate=cost_rate,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+    benchmark = buy_and_hold_curve(candles, capital, cost_rate)
+
+    return BacktestResponse(
+        symbol=symbol.strip().upper(),
+        source=result.source,
+        period_start=candles[0].day,
+        period_end=candles[-1].day,
+        capital=capital,
+        cost_rate=cost_rate,
+        strategy=MetricsResponse(
+            **asdict(compute_metrics(backtest.equity_curve, backtest.trades))
+        ),
+        buy_and_hold=MetricsResponse(
+            **asdict(compute_metrics(benchmark, []))
+        ),
+        trades=[TradeResponse(**asdict(trade)) for trade in backtest.trades],
+        strategy_curve=[
+            EquityPointResponse(day=point.day, equity=round(point.equity, 2))
+            for point in backtest.equity_curve
+        ],
+        buy_and_hold_curve=[
+            EquityPointResponse(day=point.day, equity=round(point.equity, 2))
+            for point in benchmark
+        ],
+        disclaimer=BACKTEST_DISCLAIMER,
     )
 
 
