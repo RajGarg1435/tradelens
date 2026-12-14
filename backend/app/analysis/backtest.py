@@ -4,6 +4,9 @@ Rules:
 - A BUY signal at the close of a day is entered at the next day's open, when
   no position is open. Trading at the same close would use a price that was
   not available when the signal was known.
+- The entry is skipped when the next open is more than ``max_gap_atr`` times
+  the ATR above the signal day's close. The signal is stale after such a gap,
+  and chasing it makes the stop-loss unrealistic.
 - The stop-loss is ``atr_multiplier`` times the ATR below the entry and the
   target is ``reward_to_risk`` times that distance above it.
 - A position is closed by the stop, the target, an AVOID signal (at the next
@@ -108,6 +111,7 @@ def run_backtest(
     atr_multiplier: float = 1.5,
     reward_to_risk: float = 2.0,
     cost_rate: float = 0.001,
+    max_gap_atr: float = 1.0,
 ) -> BacktestResult:
     """Replay the signal history over the candles and record every trade."""
     if not candles:
@@ -124,6 +128,8 @@ def run_backtest(
         raise ValueError("Reward to risk must be above 0.")
     if cost_rate < 0:
         raise ValueError("Cost rate cannot be negative.")
+    if max_gap_atr < 0:
+        raise ValueError("Maximum gap cannot be negative.")
 
     cash = capital
     position: _Position | None = None
@@ -144,6 +150,7 @@ def run_backtest(
             and previous.label == "BUY"
             and previous.atr is not None
             and previous.atr > 0
+            and candle.open - previous.close <= max_gap_atr * previous.atr
         ):
             position = _open_position(
                 candle,
