@@ -12,6 +12,7 @@ from app.analysis.backtest import run_backtest
 from app.analysis.backtest_metrics import buy_and_hold_curve, compute_metrics
 from app.analysis.indicator_rows import build_indicator_rows
 from app.analysis.indicators import atr
+from app.analysis.ml_signal import ML_DISCLAIMER, build_ml_signal
 from app.analysis.pattern_scan import scan_patterns
 from app.analysis.risk import RiskPlan, calculate_risk_plan
 from app.analysis.signal import build_signal
@@ -187,6 +188,27 @@ class SignalResponse(BaseModel):
     score: int
     max_score: int
     components: list[SignalComponentResponse]
+    disclaimer: str
+
+
+class MlSignalResponse(BaseModel):
+    """The machine-learning probability of a higher close, with its track record.
+
+    ``beats_baseline`` is true only when the model was more accurate on newer
+    data than always guessing the most common outcome.
+    """
+
+    symbol: str
+    source: str
+    as_of: date
+    model: str
+    horizon_days: int
+    probability_up: float
+    test_accuracy: float
+    majority_accuracy: float
+    beats_baseline: bool
+    train_rows: int
+    test_rows: int
     disclaimer: str
 
 
@@ -428,6 +450,44 @@ def get_signal(
             for component in signal.components
         ],
         disclaimer=SIGNAL_DISCLAIMER,
+    )
+
+
+@app.get("/ml/{symbol}", response_model=MlSignalResponse)
+def get_ml_signal(
+    symbol: str,
+    years: int = Query(default=5, ge=1, le=10),
+    model: Literal["logistic", "xgboost"] = "logistic",
+) -> MlSignalResponse:
+    """Return the chance of a higher close in 5 trading days.
+
+    The response also reports how the model did on newer data and whether it
+    beat the trivial strategy of always guessing the most common outcome.
+    """
+    try:
+        result = candle_service.get_daily_candles(symbol, years)
+    except DataProviderError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+
+    candles = clean_completed_candles(result.candles)
+    try:
+        signal = build_ml_signal(candles, model_name=model)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+    return MlSignalResponse(
+        symbol=symbol.strip().upper(),
+        source=result.source,
+        as_of=signal.as_of,
+        model=signal.model,
+        horizon_days=signal.horizon_days,
+        probability_up=round(signal.probability_up, 4),
+        test_accuracy=round(signal.test_accuracy, 4),
+        majority_accuracy=round(signal.majority_accuracy, 4),
+        beats_baseline=signal.beats_baseline,
+        train_rows=signal.train_rows,
+        test_rows=signal.test_rows,
+        disclaimer=ML_DISCLAIMER,
     )
 
 
