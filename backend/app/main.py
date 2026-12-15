@@ -5,7 +5,7 @@ from datetime import date
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel
 
 from app.analysis.backtest import run_backtest
@@ -18,6 +18,7 @@ from app.analysis.risk import RiskPlan, calculate_risk_plan
 from app.analysis.signal import build_signal
 from app.analysis.signal_history import build_signal_history
 from app.analysis.support_resistance import Level, analyze_levels
+from app.auth.routes import auth_router, require_user
 from app.data.cache import CandleCache
 from app.data.instruments import load_instruments, search_instruments
 from app.data.manager import DataManager
@@ -43,7 +44,9 @@ app = FastAPI(
     title="TradeLens API",
     description="Backend service for the TradeLens stock analysis application.",
     version="0.1.0",
+    dependencies=[Depends(require_user)],
 )
+app.include_router(auth_router)
 
 candle_service = CandleService(
     manager=DataManager([YFinanceProvider()]),
