@@ -1,29 +1,54 @@
-"""A logistic regression baseline for the machine-learning signal.
+"""Models for the machine-learning signal and their comparison with a baseline.
 
-The model is deliberately simple. Its test accuracy is compared with the
-accuracy of always guessing the most common label, so it is clear whether the
-model learned anything beyond that.
+Two models are available: a logistic regression and a small XGBoost model.
+Test accuracy is always compared with the accuracy of always guessing the
+most common label, so it is clear whether a model learned anything beyond that.
 """
 
 from dataclasses import dataclass
+from typing import Any
 
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+from xgboost import XGBClassifier
 
 from app.analysis.ml_features import FeatureRow
+
+MODEL_NAMES = ("logistic", "xgboost")
 
 
 @dataclass(frozen=True)
 class BaselineResult:
     """A trained model and how it performed on older and newer data."""
 
-    model: Pipeline
+    model: Any
     train_accuracy: float
     test_accuracy: float
     majority_accuracy: float
     train_rows: int
     test_rows: int
+
+
+def create_model(name: str) -> Any:
+    """Build an untrained model by name."""
+    if name == "logistic":
+        return Pipeline(
+            [
+                ("scaler", StandardScaler()),
+                ("classifier", LogisticRegression(max_iter=1000)),
+            ]
+        )
+    if name == "xgboost":
+        # Small and slow on purpose, to limit overfitting.
+        return XGBClassifier(
+            n_estimators=100,
+            max_depth=2,
+            learning_rate=0.05,
+            subsample=0.8,
+            random_state=0,
+        )
+    raise ValueError(f"Unknown model: {name}")
 
 
 def majority_class_accuracy(rows: list[FeatureRow]) -> float:
@@ -41,7 +66,9 @@ def _split_xy(rows: list[FeatureRow]) -> tuple[list[list[float]], list[int]]:
 
 
 def train_baseline(
-    train_rows: list[FeatureRow], test_rows: list[FeatureRow]
+    train_rows: list[FeatureRow],
+    test_rows: list[FeatureRow],
+    model_name: str = "logistic",
 ) -> BaselineResult:
     """Train on older rows and measure accuracy on newer rows.
 
@@ -56,12 +83,7 @@ def train_baseline(
     if len(set(train_y)) < 2:
         raise ValueError("Training rows need both labels.")
 
-    model = Pipeline(
-        [
-            ("scaler", StandardScaler()),
-            ("classifier", LogisticRegression(max_iter=1000)),
-        ]
-    )
+    model = create_model(model_name)
     model.fit(train_x, train_y)
 
     return BaselineResult(
