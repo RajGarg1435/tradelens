@@ -134,4 +134,15 @@ class LoginViewModelTest {
 
         coVerify(exactly = 1) { authRepository.login("user", "pass") }
     }
+
+    @Test
+    fun handlingALoginResetsTheLoggedInFlag() {
+        coEvery { authRepository.login("user", "pass") } returns LoginResult.Success
+        val viewModel = viewModelWith("user", "pass")
+        viewModel.onLoginClick()
+
+        viewModel.onLoginHandled()
+
+        assertFalse(viewModel.uiState.value.isLoggedIn)
+    }
 }

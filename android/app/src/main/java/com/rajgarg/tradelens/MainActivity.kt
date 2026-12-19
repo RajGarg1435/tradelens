@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import com.rajgarg.tradelens.ui.health.HealthScreen
 import com.rajgarg.tradelens.ui.theme.TradeLensTheme
 import dagger.hilt.android.AndroidEntryPoint
+import com.rajgarg.tradelens.ui.AppRoot
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -20,7 +21,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             TradeLensTheme {
                 Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    HealthScreen(modifier = Modifier.padding(innerPadding))
+                    AppRoot(modifier = Modifier.padding(innerPadding))
                 }
             }
         }

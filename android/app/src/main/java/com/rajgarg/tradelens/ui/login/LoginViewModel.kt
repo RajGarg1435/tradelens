@@ -41,6 +41,12 @@ class LoginViewModel @Inject constructor(
         _uiState.update { it.copy(password = value, errorMessage = null) }
     }
 
+
+    /** Called once the screen has reacted to a successful login, so the flag does not linger. */
+    fun onLoginHandled() {
+        _uiState.update { it.copy(isLoggedIn = false) }
+    }
+
     fun onLoginClick() {
         val current = _uiState.value
         if (current.isLoading) return
