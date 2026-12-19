@@ -2,9 +2,10 @@ package com.rajgarg.tradelens.ui.health
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.rajgarg.tradelens.data.remote.ApiClient
 import com.rajgarg.tradelens.data.remote.TradeLensApi
+import dagger.hilt.android.lifecycle.HiltViewModel
 import java.io.IOException
+import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,9 +19,9 @@ sealed interface HealthUiState {
     data class Error(val message: String) : HealthUiState
 }
 
-// The API is created here by default; dependency injection (Hilt) will replace this later.
-class HealthViewModel(
-    private val api: TradeLensApi = ApiClient.create()
+@HiltViewModel
+class HealthViewModel @Inject constructor(
+    private val api: TradeLensApi
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<HealthUiState>(HealthUiState.Loading)
