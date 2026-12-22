@@ -1,6 +1,7 @@
 package com.rajgarg.tradelens.di
 
 import com.rajgarg.tradelens.data.remote.ApiClient
+import com.rajgarg.tradelens.data.remote.AuthInterceptor
 import com.rajgarg.tradelens.data.remote.TradeLensApi
 import dagger.Module
 import dagger.Provides
@@ -14,5 +15,6 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun provideTradeLensApi(): TradeLensApi = ApiClient.create()
+    fun provideTradeLensApi(authInterceptor: AuthInterceptor): TradeLensApi =
+        ApiClient.create(authInterceptor = authInterceptor)
 }

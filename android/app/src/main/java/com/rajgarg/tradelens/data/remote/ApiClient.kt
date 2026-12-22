@@ -2,6 +2,7 @@ package com.rajgarg.tradelens.data.remote
 
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
+import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
@@ -15,12 +16,16 @@ object ApiClient {
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun create(baseUrl: String = DEFAULT_BASE_URL): TradeLensApi {
+    fun create(
+        baseUrl: String = DEFAULT_BASE_URL,
+        authInterceptor: Interceptor? = null
+    ): TradeLensApi {
         // BASIC logs only the request line, never headers or bodies, so tokens stay out of the log.
         val logging = HttpLoggingInterceptor().apply {
             level = HttpLoggingInterceptor.Level.BASIC
         }
         val client = OkHttpClient.Builder()
+            .apply { authInterceptor?.let { addInterceptor(it) } }
             .addInterceptor(logging)
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
